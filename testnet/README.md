@@ -1,25 +1,15 @@
-# Start a testnet archive node
+# Elysium testnet archive node
 
-Use [Docker Compose](compose.yaml) with an **empty data directory** on Elysium testnet (chain ID `99801`).
-The image currently requires GHCR access. For an existing database, follow the
-[upgrade steps](../README.md#upgrade-an-existing-node) or [recovery guide](../RECOVERY.md).
+Use [Docker Compose](compose.yaml) for a **new, empty database** on chain `99801`.
+With existing data, follow the [upgrade](../README.md#upgrade-an-existing-node) or [recovery](../RECOVERY.md) guide.
 
 ## 1. Prepare the host
 
-- Use Linux x86-64, Docker Engine with Compose v2 or newer, Bash 4.4+, Git,
-  `curl`, `jq` and GNU coreutils. Run the commands in Bash with local Docker access.
-- For planning, allow 16 vCPUs, 128 GiB RAM and 500 GiB of SSD storage as a
-  starting estimate for an archive host. Size for your query load, monitor disk
-  growth and reserve separate backup space.
-- Get an **archive HyperEVM testnet RPC** reachable from Docker. It must serve
-  historical state and logs from parent block `63983746` onward. The example
-  requests up to 1,000 blocks per log query. If your provider allows less, lower
-  `--node.inbox-reader.max-blocks-to-read` and set
-  `--node.inbox-reader.default-blocks-to-read` at or below that limit.
-- Allow outbound HTTPS and WSS to your parent provider and the Conduit services
-  in the Compose file. No inbound internet ports are needed.
+- Linux x86-64, Docker Compose v2, access to the GHCR image, Bash 4.4+, Git, `curl`, `jq` and GNU coreutils.
+- Plan for 16 vCPUs, 128 GiB RAM and 500 GiB SSD to start. Monitor disk growth and reserve backup space.
+- Use an **archive HyperEVM testnet RPC** (chain `998`) with historical state and logs from block `63983746`. Allow outbound HTTPS and WSS from Docker.
 
-Clone the release onto the intended data disk. Compose pins the image by digest.
+Run in Bash on the data disk. Stop if the checksum fails or the version doesn’t start with `v0.2.1+4ed322b9`.
 
 ```bash
 git clone --branch v0.2.1 --depth 1 https://github.com/kinetiq-research/elysium-rpc-releases.git &&
@@ -29,16 +19,10 @@ git clone --branch v0.2.1 --depth 1 https://github.com/kinetiq-research/elysium-
   docker run --rm --platform linux/amd64 "$(docker compose config --images)" --version
 ```
 
-Expect `chainInfo.json: OK` and a version starting with `v0.2.1+4ed322b9`.
-The [chain configuration](chainInfo.json) comes from
-[Conduit](https://api.conduit.xyz/file/v1/arbitrum/chaininfo/elysium-testnet).
-Stop on a mismatch.
+## 2. Configure the archive RPC
 
-## 2. Configure the parent RPC
-
-Run once in `testnet/`. This prompts without echoing the URL and stores it in
-`rpc.json`, readable only by UID 1000 and root. Keep that file and node logs
-private. Check that UID 1000 is trusted on the host.
+Run once in `testnet/`. The hidden prompt saves the URL in `rpc.json`.
+Only proceed if you trust UID 1000 on this host. Keep the file and logs private.
 
 ```bash
 (
@@ -56,85 +40,40 @@ private. Check that UID 1000 is trusted on the host.
 )
 ```
 
-The node forwards `eth_sendRawTransaction` to the testnet RPC.
-Set `--execution.forwarding-target=null` for read-only operation.
-[Live HyperCore reads](#enable-live-hypercore-reads) are optional.
+If your provider limits log queries to fewer than 1,000 blocks, lower
+`--node.inbox-reader.max-blocks-to-read` and keep `--node.inbox-reader.default-blocks-to-read` at or below it.
+For read-only RPC, set `--execution.forwarding-target=null`.
 
 ## 3. Initialize once and sync
 
-Confirm that `data/` is empty on the intended disk. The first command initializes
-the database from genesis and exits. Normal starts disable empty initialization.
-Never export `ELYSIUM_BOOTSTRAP` or put it in `.env`.
+**Check that `data/` is empty.** Never export `ELYSIUM_BOOTSTRAP` or save it in `.env`.
 
 ```bash
 ELYSIUM_BOOTSTRAP=true docker compose run --rm --no-deps rpc &&
-  docker compose up -d rpc &&
-  docker compose logs --tail=50 -f rpc
+  docker compose up -d rpc
 ```
 
-Press Ctrl-C to leave the log viewer. Subsequent starts use only
-`docker compose up -d rpc`. Stop cleanly with `docker compose stop rpc`.
-
-HTTP listens on `http://127.0.0.1:8547` and WebSocket on `ws://127.0.0.1:8546`
-on the host. Both expose `eth`, `net` and `web3` on loopback. Keep traffic off
-the node until verification passes.
+Check progress with `docker compose logs --tail=50 -f rpc`.
+For subsequent starts use only `docker compose up -d rpc`. Stop with `docker compose stop rpc`.
 
 ## 4. Verify catch-up
 
-From `testnet/`, run the following check before serving traffic.
+HTTP and WebSocket listen on `127.0.0.1` ports `8547` and `8546` respectively.
+Wait for `Verified` before serving traffic.
 
 ```bash
-curl -fsS http://127.0.0.1:8547 -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' |
-  jq -er '.result | select(. == "0x185d9")' &&
-  ../recover.sh verify --rpc http://127.0.0.1:8547 --timeout 86400
+../recover.sh verify --rpc http://127.0.0.1:8547 --timeout 86400
 ```
 
-Expect chain `99801` and a final `Verified` message. A genesis sync may take
-days depending on parent RPC limits, CPU and disk. Rerun `verify` if the wait
-expires while the head is advancing. Leave the database in place.
-
-## Troubleshooting
-
-- **No progress at startup.** Check UID 1000 permissions, provider rate limits
-  and archive access. `eth_getCode` for bridge
-  `0x36dAbc3CEE2E1084B7d04c8015Ef68Cac78f4f37` at `0x3d05082` on the parent
-  must return nonempty code. A provider that only serves recent blocks cannot bootstrap.
-- **Missing batches.** Check `https://das-elysium-testnet.t.conduit.xyz/health`
-  and the failed batch hash in the logs. A failing health check alone does
-  not establish which batches are unavailable. Escalate persistent retrieval
-  failures with the block, batch number and redacted error.
-- **Hash mismatch.** Stop serving requests and follow [recovery](../RECOVERY.md).
-  Never disable mismatch detection on a serving node.
+Initial sync can take days. If verification times out while the head advances, leave the node running and repeat the check.
+For [startup or missing batch errors](https://github.com/kinetiq-research/elysium-rpc-releases/blob/v0.2.1/README.md#4-verify-catch-up), check archive access and the failed batch.
+For a hash mismatch, [follow recovery](../RECOVERY.md).
 
 ## Enable live HyperCore reads
 
-Each block records the HyperCore answers its transactions used. Your node replays
-these answers during sync without a separate live data connection.
-
-To serve live HyperCore reads in `eth_call`, `eth_estimateGas`, and
-`eth_createAccessList`, set `--execution.el1read.hyperevm-url` to a HyperEVM
-testnet JSON-RPC endpoint on parent chain `998`.
-
-| Reads | With `--execution.el1read.hyperevm-url` | Without |
-| --- | --- | --- |
-| HyperEVM precompiles (`0x800` through `0x814` except `0x809`) | Latest HyperEVM state | Call reverts |
-| Elysium precompiles (`0x8EF` through `0x8FF`) | Call reverts | Call reverts |
-
-The node answers calls within four blocks of its head using the latest HyperEVM
-block. Values can change between a call and execution of a transaction.
-
-### 1. Choose a HyperEVM testnet RPC
-
-Use a provider or a [Hyperliquid testnet non-validator](https://github.com/hyperliquid-dex/node)
-with its EVM RPC enabled. Choose an endpoint separate from the archive RPC
-to keep user traffic from slowing down synchronization. It must support
-batched `eth_call` requests and return chain ID `0x3e6` (998) within 30 seconds.
-
-### 2. Configure the connection
-
-For Docker Compose, add the `execution` object alongside `parent-chain` in
-`testnet/rpc.json`. Keep the existing archive URL and file permissions.
+Skip this step if you only need to sync. For live calls, add `execution` to `rpc.json` and restart with `docker compose restart rpc`.
+Keep the archive URL and file permissions. Use a separate endpoint reachable from Docker
+that supports batched `eth_call` and returns chain ID `998` within 30 seconds.
 
 ```json
 {
@@ -143,29 +82,4 @@ For Docker Compose, add the `execution` object alongside `parent-chain` in
 }
 ```
 
-Replace both example URLs before restarting. In a container, `localhost`
-refers to the container itself. Use a URL reachable from the container.
-Keep credentials out of shell history and version control. The node will
-refuse to start if its live endpoint is unavailable or on the wrong chain.
-
-### 3. Check live reads
-
-Once the node has caught up, compare the oracle price of perp asset 0 (`0x807`)
-on both endpoints. This example assumes a local HyperEVM proxy on port 3001.
-Keep credentials out of command arguments.
-
-```sh
-live_rpc=http://127.0.0.1:3001/evm
-q='{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000000807","data":"0x0000000000000000000000000000000000000000000000000000000000000000"},"latest"]}'
-curl -s http://127.0.0.1:8547 -H 'content-type: application/json' -d "$q"
-curl -s "$live_rpc" -H 'content-type: application/json' -d "$q"
-```
-
-Both responses should contain a `result`. Prices can move between blocks. Without the
-flag, the first call fails with `execution reverted: error EL1ReadUnavailable(2)`.
-
-Transactions that read HyperCore must declare their reads in an access list.
-Call `eth_createAccessList`, check the result’s `error` field and pass the list to
-`eth_estimateGas`. Both calls can fail if HyperEVM is unavailable, the requested
-block is more than four blocks behind the head, or the call makes 128 or more
-distinct reads.
+Live reads work within four blocks of the head. See [supported reads, limits and a test call](https://github.com/kinetiq-research/elysium-rpc-releases/blob/v0.2.1/README.md#enable-live-hypercore-reads).

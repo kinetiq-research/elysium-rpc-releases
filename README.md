@@ -35,3 +35,8 @@ and an archive HyperEVM testnet RPC (chain ID `998`).
 ## Enable live HyperCore reads
 
 Sync replays recorded reads. For live calls, [configure a separate HyperEVM endpoint](testnet/README.md#enable-live-hypercore-reads).
+
+## License
+
+Kinetiq’s original guides, scripts, tests, and configuration in this repository are [MIT licensed](LICENSE).
+The Nitro binary and Docker image retain their upstream licenses. See `LICENSE.md` and `licenses/` in the release archive.

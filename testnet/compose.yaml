@@ -1,0 +1,48 @@
+services:
+  rpc:
+    image: ghcr.io/kinetiq-research/elysium-rpc@sha256:aa3c33ae808cebaaccba7a9c344c7076b17250363e0465f5a1a4cc1db9a8749a
+    platform: linux/amd64
+    restart: unless-stopped
+    stop_grace_period: 5m
+    ports:
+      - "127.0.0.1:8547:8547"
+      - "127.0.0.1:8546:8548"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /home/user/.arbitrum
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./rpc.json
+        target: /config/rpc.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./chainInfo.json:/config/chainInfo.json:ro
+    logging:
+      options:
+        max-size: "100m"
+        max-file: "5"
+    command:
+      - --conf.file=/config/chainInfo.json
+      - --conf.file=/config/rpc.json
+      - --chain.id=99801
+      - --init.empty=${ELYSIUM_BOOTSTRAP:-false}
+      - --init.then-quit=${ELYSIUM_BOOTSTRAP:-false}
+      - --node.staker.enable=false
+      - --execution.caching.archive
+      - --node.inbox-reader.max-blocks-to-read=1000
+      - --execution.forwarding-target=https://rpc-elysium-testnet.t.conduit.xyz
+      - --node.feed.input.url=wss://relay-elysium-testnet.t.conduit.xyz
+      - --node.feed.input.verify.dangerous.accept-missing=false
+      - --node.dangerous.disable-blob-reader
+      - --node.da.anytrust.enable
+      - --node.da.anytrust.rest-aggregator.enable
+      - --node.da.anytrust.rest-aggregator.urls=https://das-elysium-testnet.t.conduit.xyz
+      - --http.addr=0.0.0.0
+      - --http.port=8547
+      - --http.api=eth,net,web3
+      - --ws.addr=0.0.0.0
+      - --ws.port=8548
+      - --ws.api=eth,net,web3

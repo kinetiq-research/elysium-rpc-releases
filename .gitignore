@@ -1,0 +1,4 @@
+/testnet/data*/
+/testnet/rpc.json*
+/testnet/.env*
+/testnet/*.log
